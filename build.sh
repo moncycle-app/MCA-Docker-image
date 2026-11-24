@@ -1,8 +1,17 @@
 #!/bin/sh
 # Builds the one image of moncycle.app from the backend and the web app (sibling folders by default).
-#   ./build.sh [--backend DIR] [--webapp DIR] [--backend-ref URL@REF] [--webapp-ref URL@REF] [--tag NAME] [--platform P]
-#   --platform: amd64, arm64, both, or a comma list (linux/ prefix optional); default: the architecture of this machine.
-#   Several platforms give one image per platform, tagged NAME-amd64 and NAME-arm64 (a single one is tagged NAME).
+#   ./build.sh [--backend DIR] [--webapp DIR] [--backend-ref URL@REF] [--webapp-ref URL@REF] [--tag NAME[:VERSION]] [--platform P]
+#              [--push] [--no-cache] [--pull] [--yes]
+#   --platform: amd64, arm64, both, or a comma list (linux/ prefix optional); default: the architecture of this machine
+#               (with --push: both).
+#   Without --push the images are built into the local Docker (--load): one per platform, tagged NAME-amd64 and NAME-arm64
+#               (a single one is tagged NAME), so they can be tested before publishing.
+#   --push:     builds all the platforms in one go and pushes them to the registry as ONE multi-arch image under --tag (nothing is
+#               kept locally). --tag must then carry an explicit version (e.g. jeanio/moncycle.app:1.0.0-rc1): no implicit "latest".
+#               Needs "docker login" first; asks for a confirmation unless --yes (or no terminal).
+#   --no-cache: ignore the build cache.   --pull: always fetch fresh base images.
+#   Examples:  ./build.sh --tag moncycle:test                              (local build, this machine's architecture)
+#              ./build.sh --push --tag jeanio/moncycle.app:1.0.0-rc1 --no-cache --pull
 # Without --backend/--webapp, a sibling folder is used if it exists; otherwise (and without --backend-ref/--webapp-ref) the stable
 # branch is cloned (and kept up to date) in MCA-backend-and-API/ and MCA-web-APP/ next to this script (gitignored).
 # The source trees are only read: build.sh stages a copy of the files git knows (tracked, or new and not ignored: modified files
@@ -22,21 +31,36 @@ backend_ref=""
 webapp_ref=""
 tag="jeanio/moncycle.app"
 platform=""
+tag_given=0
+push=0
+no_cache=""
+pull=""
+assume_yes=0
 
 while [ $# -gt 0 ]; do
+	case "$1" in
+		--backend|--webapp|--backend-ref|--webapp-ref|--tag|--platform)
+			[ $# -ge 2 ] || { echo "option $1 needs a value (see --help)" >&2; exit 2; } ;;
+	esac
 	case "$1" in
 		--backend) backend="$2"; shift 2 ;;
 		--webapp) webapp="$2"; shift 2 ;;
 		--backend-ref) backend_ref="$2"; shift 2 ;;
 		--webapp-ref) webapp_ref="$2"; shift 2 ;;
-		--tag) tag="$2"; shift 2 ;;
+		--tag) tag="$2"; tag_given=1; shift 2 ;;
 		--platform) platform="$2"; shift 2 ;;
-		-h|--help) sed -n 2,12p "$0"; exit 0 ;;
+		--push) push=1; shift ;;
+		--no-cache) no_cache="--no-cache"; shift ;;
+		--pull) pull="--pull"; shift ;;
+		-y|--yes) assume_yes=1; shift ;;
+		-h|--help) sed -n 2,14p "$0"; exit 0 ;;
 		*) echo "unknown option: $1" >&2; exit 2 ;;
 	esac
 done
 
-if [ -z "$platform" ]; then
+if [ -z "$platform" ] && [ "$push" -eq 1 ]; then
+	platform="both"
+elif [ -z "$platform" ]; then
 	case "$(uname -m)" in
 		arm64|aarch64) platform="arm64" ;;
 		x86_64|amd64) platform="amd64" ;;
@@ -55,6 +79,15 @@ for p in $(echo "$platform" | tr ',' ' '); do
 done
 set -- $platforms
 multi=0; [ $# -le 1 ] || multi=1
+
+if [ "$push" -eq 1 ]; then
+	[ "$tag_given" -eq 1 ] || { echo "--push needs an explicit --tag, e.g. --tag $tag:1.0.0-rc1" >&2; exit 2; }
+	case "${tag##*/}" in
+		*:latest) ;;
+		*:?*) ;;
+		*) echo "--push: --tag \"$tag\" has no version (it would publish \"latest\"); use e.g. $tag:1.0.0-rc1, or $tag:latest on purpose" >&2; exit 2 ;;
+	esac
+fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/moncycle_build.XXXXXX")
 trap 'rm -rf "$work"' EXIT INT TERM
@@ -112,19 +145,45 @@ if command -v composer >/dev/null 2>&1; then (cd "$work/backend/www_data" && com
 else docker run --rm -v "$work/backend/www_data:/app" composer/composer:latest audit || true; fi
 docker run --rm -v "$work/webapp:/app" -w /app node:24-alpine npm audit --omit=dev || true
 
+build_args() {
+	echo --build-context "backend=$work/backend" \
+		--build-context "webapp=$work/webapp" \
+		--build-arg "BACKEND_COMMIT=$backend_commit" \
+		--build-arg "WEBAPP_COMMIT=$webapp_commit" \
+		--build-arg "BACKEND_VERSION=$backend_version" \
+		--build-arg "WEBAPP_VERSION=$webapp_version" \
+		--build-arg "BUILD_DATE=$build_date"
+}
+summary="backend $backend_version ($backend_commit), web app $webapp_version ($webapp_commit), $build_date"
+
+if [ "$push" -eq 1 ]; then
+	list=""; for p in $platforms; do list="${list:+$list,}linux/$p"; done
+	echo "About to build and PUSH $tag ($list)"
+	echo "  $summary"
+	if [ "$assume_yes" -eq 0 ] && [ -t 0 ]; then
+		printf "Continue? [y/N] "; read -r answer
+		case "$answer" in y|Y|yes|YES) ;; *) echo "aborted, nothing pushed"; exit 1 ;; esac
+	fi
+	# shellcheck disable=SC2046
+	docker buildx build $no_cache $pull \
+		--platform "$list" \
+		$(build_args) \
+		--push \
+		-t "$tag" \
+		"$here" || { echo "push failed (not logged in? run: docker login)" >&2; exit 1; }
+	echo "pushed $tag ($list): $summary"
+	echo "check it: docker buildx imagetools inspect $tag"
+	exit 0
+fi
+
 for p in $platforms; do
 	image="$tag"; [ "$multi" -eq 0 ] || image="$tag-$p"
-	docker buildx build \
+	# shellcheck disable=SC2046
+	docker buildx build $no_cache $pull \
 		--platform "linux/$p" \
-		--build-context backend="$work/backend" \
-		--build-context webapp="$work/webapp" \
-		--build-arg BACKEND_COMMIT="$backend_commit" \
-		--build-arg WEBAPP_COMMIT="$webapp_commit" \
-		--build-arg BACKEND_VERSION="$backend_version" \
-		--build-arg WEBAPP_VERSION="$webapp_version" \
-		--build-arg BUILD_DATE="$build_date" \
+		$(build_args) \
 		--load \
 		-t "$image" \
 		"$here"
-	echo "built $image (linux/$p): backend $backend_version ($backend_commit), web app $webapp_version ($webapp_commit), $build_date"
+	echo "built $image (linux/$p): $summary"
 done
