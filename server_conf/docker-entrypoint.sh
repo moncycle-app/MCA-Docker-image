@@ -7,7 +7,8 @@
 #   3. makes the frame-src of the CSP from TERMS_OF_SERVICE_URL and TERMS_OF_SERVICE_URLS (CSP_FRAME_SRC) and its connect-src from NEWS_URL (CSP_CONNECT_SRC),
 #   3a. reads REQUEST_BODY_MAX_BYTES (APP_BODY_MAX_BYTES: Apache's body wall and php.ini's post_max_size),
 #   3b. makes the ServerName of Apache from the host of APP_URL (APP_SERVER_NAME),
-#   3c. makes the CORS_ORIGIN_REGEX of Apache from CORS_ALLOWED_ORIGINS (a web app on another origin; empty = no CORS header),
+#   3c. makes the CORS_ORIGIN_REGEX of Apache from CORS_ALLOWED_ORIGINS (a web app on another origin; empty = no CORS header), and the
+#       CORS_CREDENTIALS_ORIGIN_REGEX of the origins that also get Access-Control-Allow-Credentials (CORS_ALLOW_CREDENTIALS),
 #   4. starts the schedulers (supercronic) unless CRON_ENABLED is off: one for the daily job (server_conf/moncycle.crontab)
 #      and, when DEMO_ENABLED is on, one for the hourly reset of the demo accounts (server_conf/moncycle-demo.crontab),
 #   5. prints the moncycle.app banner,
@@ -93,6 +94,18 @@ if [ "${1:-}" = "apache2-foreground" ]; then
 	done
 	if [ -n "$cors_regex" ]; then CORS_ORIGIN_REGEX="^($cors_regex)\$"; else CORS_ORIGIN_REGEX='^(?!)$'; fi
 	export CORS_ORIGIN_REGEX
+
+	# CORS_ALLOW_CREDENTIALS (same words as the other booleans; off by default): the listed origins also get
+	# Access-Control-Allow-Credentials: true, for a web app that sends the session cookie. It is the very same regex, so never a wildcard
+	# and never an origin that is not listed; off, a regex that matches nothing.
+	case "$(printf '%s' "${CORS_ALLOW_CREDENTIALS:-false}" | tr '[:upper:]' '[:lower:]')" in
+		1|true|yes|on)
+			CORS_CREDENTIALS_ORIGIN_REGEX="$CORS_ORIGIN_REGEX"
+			[ -n "$cors_regex" ] || echo "cors: CORS_ALLOW_CREDENTIALS is on but CORS_ALLOWED_ORIGINS lists no valid origin: no credentials are allowed."
+			;;
+		*) CORS_CREDENTIALS_ORIGIN_REGEX='^(?!)$' ;;
+	esac
+	export CORS_CREDENTIALS_ORIGIN_REGEX
 
 	# the same words as the boolean settings of the app (true/false, on/off, yes/no, 1/0, any case); a typo keeps the
 	# default: on for CRON_ENABLED, off for DEMO_ENABLED. One scheduler per crontab: it reads its file itself, as the web user.

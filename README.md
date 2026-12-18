@@ -56,7 +56,8 @@ runs the daily cron itself (`CRON_ENABLED`) and serves plain HTTP on port 80: pu
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CORS_ALLOWED_ORIGINS` | – | Exact origins (spaces or commas) of a web app served apart from the API. Empty: no CORS header. Set: those origins get `Access-Control-Allow-*` on every `/api/` answer (no credentials) and an unauthenticated preflight answers `204`. Also put the origin in `WEB_APP_ORIGINS`. |
+| `CORS_ALLOWED_ORIGINS` | – | Exact origins (spaces or commas) of a web app served apart from the API. Empty: no CORS header. Set: those origins get `Access-Control-Allow-*` on every `/api/` answer (no credentials, unless `CORS_ALLOW_CREDENTIALS`) and an unauthenticated preflight answers `204`. Also put the origin in `WEB_APP_ORIGINS`. |
+| `CORS_ALLOW_CREDENTIALS` | `false` | The origins of `CORS_ALLOWED_ORIGINS` also get `Access-Control-Allow-Credentials: true`, on answers and on the preflight, so that a web app on another origin can use the session cookie (`tokenDelivery: "cookie"`) instead of keeping a token. Never with a wildcard or an origin that is not listed. Each listed origin can then act as the signed-in user: list your own web app only, and see `COOKIE_SAMESITE` in the backend README (`strict` suits a sibling subdomain, another site needs `none`). `true`/`false`, `on`/`off`, `yes`/`no`, `1`/`0`. |
 | `PHP_CACHE`, `PHP_SHOW_ERR`, `PHP_ERROR_REPORTING`, `PHP_ASSERTIONS`, `PHP_SECURE_COOKIES` | production values | PHP settings, see [`dev.env.example`](dev.env.example) for development |
 | `CRON_ENABLED`, `DEMO_ENABLED` | `true`, `false` | the schedulers (daily job, hourly demo reset) |
 | `APP_SCRIPT_ALLOW` | `127.0.0.1 ::1` | who may call `/script/` over HTTP |

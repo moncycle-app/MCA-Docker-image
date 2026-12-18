@@ -34,6 +34,9 @@ services:
       # A web app served from ANOTHER origin than the API (exact origins, spaces or commas; empty = same origin only, no CORS header).
       # Also list it in WEB_APP_ORIGINS (browser writes) and make APP_URL its public address (README of the backend, "Remote web app").
       # CORS_ALLOWED_ORIGINS: 'https://app.example.org'
+      # Also let those origins send the session cookie (Access-Control-Allow-Credentials). Off by default: a web app that keeps its token and
+      # sends it as a header needs none. See COOKIE_SAMESITE in the backend README before turning it on.
+      # CORS_ALLOW_CREDENTIALS: 'false'
       # WEB_APP_ORIGINS: 'https://app.example.org'
       # The reverse proxy in front, as the container sees it (an address or a CIDR range, comma separated): the
       # X-Forwarded-For of its requests is then the visitor's address, for the log and the login throttling. Left
