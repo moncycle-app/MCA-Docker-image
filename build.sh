@@ -1,13 +1,14 @@
 #!/bin/sh
 # Builds the one image of moncycle.app from the backend and the web app (sibling folders by default).
-#   ./build.sh [--backend DIR] [--webapp DIR] [--backend-ref URL@REF] [--webapp-ref URL@REF] [--tag NAME[:VERSION]] [--platform P]
+#   ./build.sh [--backend DIR] [--webapp DIR] [--backend-ref URL@REF] [--webapp-ref URL@REF] [--tag NAME[:VERSION]]... [--platform P]
 #              [--push] [--no-cache] [--pull] [--yes]
 #   --platform: amd64, arm64, both, or a comma list (linux/ prefix optional); default: the architecture of this machine
 #               (with --push: both).
 #   Without --push the images are built into the local Docker (--load): one per platform, tagged NAME-amd64 and NAME-arm64
 #               (a single one is tagged NAME), so they can be tested before publishing.
+#   --tag:      may be repeated: one build, published or loaded under every name (e.g. a version and "latest").
 #   --push:     builds all the platforms in one go and pushes them to the registry as ONE multi-arch image under --tag (nothing is
-#               kept locally). --tag must then carry an explicit version (e.g. jeanio/moncycle.app:1.0.0-rc1): no implicit "latest".
+#               kept locally). Each --tag must then carry an explicit version (e.g. jeanio/moncycle.app:1.0.0-rc1): no implicit "latest".
 #               Needs "docker login" first; asks for a confirmation unless --yes (or no terminal).
 #   --no-cache: ignore the build cache.   --pull: always fetch fresh base images.
 #   Examples:  ./build.sh --tag moncycle:test                              (local build, this machine's architecture)
@@ -29,9 +30,9 @@ backend=""
 webapp=""
 backend_ref=""
 webapp_ref=""
-tag="jeanio/moncycle.app"
+default_tag="jeanio/moncycle.app"
+tags=""
 platform=""
-tag_given=0
 push=0
 no_cache=""
 pull=""
@@ -47,13 +48,15 @@ while [ $# -gt 0 ]; do
 		--webapp) webapp="$2"; shift 2 ;;
 		--backend-ref) backend_ref="$2"; shift 2 ;;
 		--webapp-ref) webapp_ref="$2"; shift 2 ;;
-		--tag) tag="$2"; tag_given=1; shift 2 ;;
+		--tag)
+			[ -n "$2" ] || { echo "--tag needs a non-empty name" >&2; exit 2; }
+			tags="${tags:+$tags }$2"; shift 2 ;;
 		--platform) platform="$2"; shift 2 ;;
 		--push) push=1; shift ;;
 		--no-cache) no_cache="--no-cache"; shift ;;
 		--pull) pull="--pull"; shift ;;
 		-y|--yes) assume_yes=1; shift ;;
-		-h|--help) sed -n 2,14p "$0"; exit 0 ;;
+		-h|--help) sed -n 2,15p "$0"; exit 0 ;;
 		*) echo "unknown option: $1" >&2; exit 2 ;;
 	esac
 done
@@ -81,13 +84,15 @@ set -- $platforms
 multi=0; [ $# -le 1 ] || multi=1
 
 if [ "$push" -eq 1 ]; then
-	[ "$tag_given" -eq 1 ] || { echo "--push needs an explicit --tag, e.g. --tag $tag:1.0.0-rc1" >&2; exit 2; }
-	case "${tag##*/}" in
-		*:latest) ;;
-		*:?*) ;;
-		*) echo "--push: --tag \"$tag\" has no version (it would publish \"latest\"); use e.g. $tag:1.0.0-rc1, or $tag:latest on purpose" >&2; exit 2 ;;
-	esac
+	[ -n "$tags" ] || { echo "--push needs an explicit --tag, e.g. --tag $default_tag:1.0.0-rc1" >&2; exit 2; }
+	for t in $tags; do
+		case "${t##*/}" in
+			*:?*) ;;
+			*) echo "--push: --tag \"$t\" has no version (it would publish \"latest\"); use e.g. $t:1.0.0-rc1, or $t:latest on purpose" >&2; exit 2 ;;
+		esac
+	done
 fi
+[ -n "$tags" ] || tags="$default_tag"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/moncycle_build.XXXXXX")
 trap 'rm -rf "$work"' EXIT INT TERM
@@ -158,32 +163,35 @@ summary="backend $backend_version ($backend_commit), web app $webapp_version ($w
 
 if [ "$push" -eq 1 ]; then
 	list=""; for p in $platforms; do list="${list:+$list,}linux/$p"; done
-	echo "About to build and PUSH $tag ($list)"
+	echo "About to build and PUSH $tags ($list)"
 	echo "  $summary"
 	if [ "$assume_yes" -eq 0 ] && [ -t 0 ]; then
 		printf "Continue? [y/N] "; read -r answer
 		case "$answer" in y|Y|yes|YES) ;; *) echo "aborted, nothing pushed"; exit 1 ;; esac
 	fi
-	# shellcheck disable=SC2046
+	tag_args=""; for t in $tags; do tag_args="$tag_args -t $t"; done
+	# shellcheck disable=SC2046,SC2086
 	docker buildx build $no_cache $pull \
 		--platform "$list" \
 		$(build_args) \
 		--push \
-		-t "$tag" \
+		$tag_args \
 		"$here" || { echo "push failed (not logged in? run: docker login)" >&2; exit 1; }
-	echo "pushed $tag ($list): $summary"
-	echo "check it: docker buildx imagetools inspect $tag"
+	echo "pushed $tags ($list): $summary"
+	for t in $tags; do echo "check it: docker buildx imagetools inspect $t"; done
 	exit 0
 fi
 
 for p in $platforms; do
-	image="$tag"; [ "$multi" -eq 0 ] || image="$tag-$p"
-	# shellcheck disable=SC2046
+	suffix=""; [ "$multi" -eq 0 ] || suffix="-$p"
+	images=""; tag_args=""
+	for t in $tags; do images="${images:+$images }$t$suffix"; tag_args="$tag_args -t $t$suffix"; done
+	# shellcheck disable=SC2046,SC2086
 	docker buildx build $no_cache $pull \
 		--platform "linux/$p" \
 		$(build_args) \
 		--load \
-		-t "$image" \
+		$tag_args \
 		"$here"
-	echo "built $image (linux/$p): $summary"
+	echo "built $images (linux/$p): $summary"
 done

@@ -20,6 +20,7 @@ The three repositories sit side by side (`MCA-backend-and-API/`, `MCA-web-APP/`,
 ./build.sh --platform amd64                  # or arm64
 ./build.sh --platform both                   # jeanio/moncycle.app-amd64 and jeanio/moncycle.app-arm64
 ./build.sh --tag dev_moncycle_app            # another name
+./build.sh --push --tag jeanio/moncycle.app:v16 --tag jeanio/moncycle.app:latest   # publish both platforms under both tags
 ./build.sh --backend ../MCA-backend-and-API --webapp ../MCA-web-APP --platform linux/arm64
 ./build.sh --backend-ref URL@REF --webapp-ref URL@REF   # clones them to a temporary folder (CI)
 ```
